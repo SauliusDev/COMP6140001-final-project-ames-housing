@@ -1,14 +1,6 @@
-"""
-Ames Housing Dataset - Real Estate Price Prediction
-Course: COMP6140001 / Data Mining (BINUS University)
+"""compare five models for predicting home prices in Ames"""
 
-Knowledge Discovery in Databases (KDD) Execution Pipeline:
-1. Data Selection & Ingestion
-2. Data Preprocessing (Outlier Removal, Neighborhood-based Imputation)
-3. Data Transformation (Log Target Scaling, Categorical Encoding, Feature Standardisation)
-4. Data Mining (Linear Regression, Ridge, Decision Tree, Random Forest, Gradient Boosting + 5-Fold CV)
-5. Model Evaluation & Visualization (RMSE, MAE, R², MAPE, Residuals & Feature Importances)
-"""
+# course: COMP6140001 / Data Mining (BINUS University)
 
 import os
 import urllib.request
@@ -23,26 +15,22 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 
-# Regression Models
+# regression models
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 
-# Evaluation Metrics
+# evaluation metrics
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score, mean_absolute_percentage_error
 
-# Configuration
+# keep the same split across runs
 SEED = 42
 np.random.seed(SEED)
 
-# ==============================================================================
-# STEP 1: DATA SELECTION & LOADING
-# ==============================================================================
+
+# step 1: load the sales data
 def load_data(file_path="AmesHousing.csv"):
-    """
-    Loads the Ames Housing Dataset. Auto-fetches from public mirror or generates 
-    synthetic data if local CSV is missing.
-    """
+    """check for a local file before downloading the dataset"""
     if os.path.exists(file_path):
         print(f"[STEP 1] Loading dataset from local file: '{file_path}'...")
         df = pd.read_csv(file_path)
@@ -58,13 +46,14 @@ def load_data(file_path="AmesHousing.csv"):
             print("Successfully downloaded 'AmesHousing.csv'.")
         except Exception as e:
             print(f"Download failed ({e}). Generating synthetic Ames data...")
+            # use sample data if the download fails
             df = generate_synthetic_ames_data()
             
     print(f"Loaded dataset: {df.shape[0]} records, {df.shape[1]} columns.")
     return df
 
 def generate_synthetic_ames_data(n_samples=1000):
-    """Generates synthetic dataset structured identically to Ames Housing."""
+    """make sample sales for offline testing"""
     neighborhoods = ['NAmes', 'CollgCr', 'OldTown', 'Edwards', 'Somerst', 'NridgHt', 'StoneBr']
     data = {
         'Order': np.arange(1, n_samples + 1),
@@ -89,16 +78,10 @@ def generate_synthetic_ames_data(n_samples=1000):
     data['SalePrice'] = np.clip(base_price, 35000, 750000)
     return pd.DataFrame(data)
 
-# ==============================================================================
-# STEP 2: DATA PREPROCESSING (OUTLIERS & NEIGHBORHOOD IMPUTATION)
-# ==============================================================================
+
+# step 2: clean the sales records
 def preprocess_data(df):
-    """
-    Executes domain-specific cleaning:
-    - Standardizes column names
-    - Removes Dean De Cock's recommended outliers (GrLivArea > 4000 & SalePrice < 300k)
-    - Imputes numerical features (e.g. LotFrontage) using neighborhood medians
-    """
+    """separate the sale price from the property details"""
     df = df.copy()
     df.columns = [c.replace(' ', '') for c in df.columns]
     
@@ -106,12 +89,12 @@ def preprocess_data(df):
     if target_col not in df.columns:
         raise ValueError("Target variable 'SalePrice' missing from dataset.")
 
-    # Remove non-predictive IDs
+    # leave record IDs out of the model
     cols_to_drop = [c for c in ['Order', 'PID', 'Id'] if c in df.columns]
     if cols_to_drop:
         df = df.drop(columns=cols_to_drop)
 
-    # 1. Outlier Removal
+    # skip unusually cheap sales of very large homes
     if 'GrLivArea' in df.columns:
         outlier_mask = (df['GrLivArea'] > 4000) & (df[target_col] < 300000)
         num_outliers = outlier_mask.sum()
@@ -119,12 +102,12 @@ def preprocess_data(df):
             print(f"[STEP 2] Removing {num_outliers} severe outlier(s) (GrLivArea > 4000 sq ft & SalePrice < $300k)...")
             df = df[~outlier_mask].reset_index(drop=True)
 
-    # Convert numeric categoricals to string
+    # treat building codes and sale dates as categories
     for cat_num_col in ['MSSubClass', 'MoSold', 'YrSold']:
         if cat_num_col in df.columns:
             df[cat_num_col] = df[cat_num_col].astype(str)
 
-    # 2. Neighborhood-based Imputation
+    # fill missing frontage with the neighborhood median
     if 'LotFrontage' in df.columns and 'Neighborhood' in df.columns:
         df['LotFrontage'] = df.groupby('Neighborhood')['LotFrontage'].transform(
             lambda x: x.fillna(x.median())
@@ -136,15 +119,10 @@ def preprocess_data(df):
     print(f"[STEP 2] Preprocessing completed. Feature space: {X.shape[1]} variables.")
     return X, y
 
-# ==============================================================================
-# STEP 3: DATA TRANSFORMATION (ENCODING, SCALING, LOG TARGET)
-# ==============================================================================
+
+# step 3: prepare the model inputs
 def fit_transform_features(X_train, X_test):
-    """
-    Builds and applies optimized ColumnTransformer:
-    - Imputes numericals with median, standardizes scale
-    - Imputes categoricals with 'None', one-hot encodes
-    """
+    """scale numeric values and encode categories"""
     num_cols = X_train.select_dtypes(include=['int64', 'float64']).columns.tolist()
     cat_cols = X_train.select_dtypes(include=['object', 'category', 'string']).columns.tolist()
 
@@ -163,24 +141,21 @@ def fit_transform_features(X_train, X_test):
         ('cat', cat_transformer, cat_cols)
     ])
 
-    # Pre-fit once for maximum computational efficiency
+    # reuse the training set rules on the test rows
     X_train_trans = preprocessor.fit_transform(X_train)
     X_test_trans = preprocessor.transform(X_test)
 
-    # Extract feature names for interpretation
+    # match each label to its encoded column
     encoded_cat_names = preprocessor.named_transformers_['cat']['encoder'].get_feature_names_out(cat_cols)
     all_feature_names = num_cols + list(encoded_cat_names)
 
     return X_train_trans, X_test_trans, all_feature_names, preprocessor
 
-# ==============================================================================
-# STEP 4: DATA MINING & MODEL TRAINING (WITH 5-FOLD CV)
-# ==============================================================================
+
+# step 4: train and compare the five models
 def train_and_evaluate_models(X_train_trans, X_test_trans, y_train, y_test, feature_names):
-    """
-    Trains 5 models on log-transformed target y, calculates CV scores,
-    evaluates on test set, and returns metric summary & fitted models.
-    """
+    """rank models by test RMSE in dollars"""
+    # log prices reduce the influence of expensive homes
     y_train_log = np.log1p(y_train)
     y_test_actual = y_test.values
 
@@ -201,20 +176,20 @@ def train_and_evaluate_models(X_train_trans, X_test_trans, y_train, y_test, feat
     print("="*75)
 
     for name, model in models.items():
-        # 5-Fold Cross Validation on log scale (RMSE)
+        # check each model on the same five folds
         cv_scores = np.sqrt(-cross_val_score(model, X_train_trans, y_train_log, 
                                             scoring='neg_mean_squared_error', cv=kf))
         mean_cv_rmse = np.mean(cv_scores)
 
-        # Train on full training split
+        # fit again using all the training rows
         model.fit(X_train_trans, y_train_log)
         fitted_models[name] = model
 
-        # Predict & inverse transform log target back to actual dollars
+        # convert log prices back to dollars
         y_pred_log = model.predict(X_test_trans)
         y_pred = np.expm1(y_pred_log)
 
-        # Compute metrics on original dollar scale
+        # compare estimates with actual sales
         rmse = np.sqrt(mean_squared_error(y_test_actual, y_pred))
         mae = mean_absolute_error(y_test_actual, y_pred)
         r2 = r2_score(y_test_actual, y_pred)
@@ -232,20 +207,14 @@ def train_and_evaluate_models(X_train_trans, X_test_trans, y_train, y_test, feat
     results_df = pd.DataFrame(results).sort_values(by='Test RMSE ($)').reset_index(drop=True)
     return results_df, fitted_models
 
-# ==============================================================================
-# STEP 5: INTERPRETATION & VISUALIZATION (COMPARISON, RESIDUALS, IMPORTANCE)
-# ==============================================================================
+
+# step 5: plot the results
 def plot_results(results_df, fitted_models, X_test_trans, y_test, feature_names):
-    """
-    Generates report plots:
-    1. Model Comparison (RMSE & R²)
-    2. Residual Plot for Best Model
-    3. Feature Importance Plot (Gradient Boosting / Random Forest)
-    """
+    """save the three charts in output_plots"""
     os.makedirs("output_plots", exist_ok=True)
     y_test_actual = y_test.values
 
-    # 1. Performance Comparison
+    # compare RMSE and R² side by side
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
     
     sns.barplot(data=results_df, x='Test RMSE ($)', y='Model', ax=axes[0], hue='Model', palette='Blues_r')
@@ -263,7 +232,7 @@ def plot_results(results_df, fitted_models, X_test_trans, y_test, feature_names)
     plt.savefig("output_plots/model_performance_comparison.png", dpi=300)
     plt.close()
 
-    # 2. Residual Plot for Best Model
+    # points above zero mean the estimate was too low
     best_model_name = results_df.iloc[0]['Model']
     best_model = fitted_models[best_model_name]
     
@@ -282,7 +251,7 @@ def plot_results(results_df, fitted_models, X_test_trans, y_test, feature_names)
     plt.savefig("output_plots/residual_plot.png", dpi=300)
     plt.close()
 
-    # 3. Feature Importance Plot (Uses Gradient Boosting or Random Forest)
+    # use a tree model for feature rankings even if Ridge wins
     tree_model_name = "Gradient Boosting Regressor" if "Gradient Boosting Regressor" in fitted_models else "Random Forest Regressor"
     if tree_model_name in fitted_models and hasattr(fitted_models[tree_model_name], 'feature_importances_'):
         importances = fitted_models[tree_model_name].feature_importances_
@@ -303,32 +272,30 @@ def plot_results(results_df, fitted_models, X_test_trans, y_test, feature_names)
 
     print("[STEP 5] All visual dashboards exported to 'output_plots/' directory.")
 
-# ==============================================================================
-# MAIN PIPELINE EXECUTION
-# ==============================================================================
+
+# run the full KDD process
 def main():
     print("=======================================================================")
     print(" AMES HOUSING REAL ESTATE PRICE PREDICTION - KDD DATA MINING PIPELINE ")
     print(" Course: COMP6140001 / Data Mining (BINUS University)")
     print("=======================================================================\n")
     
-    # KDD Step 1: Load Data
+    # load the sales
     raw_df = load_data()
-    
-    # KDD Step 2: Preprocess Data
+    # clean the records before splitting them
     X, y = preprocess_data(raw_df)
     
-    # Train-Test Split (80% Train, 20% Holdout Test)
+    # keep 20% of sales for testing
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.20, random_state=SEED
     )
     print(f"Train split: {X_train.shape[0]} records | Holdout test split: {X_test.shape[0]} records")
 
-    # KDD Step 3: Transform Features
+    # give every model the same inputs
     X_train_trans, X_test_trans, feature_names, preprocessor = fit_transform_features(X_train, X_test)
     print(f"[STEP 3] Transformed numerical matrix shape: {X_train_trans.shape}")
 
-    # KDD Step 4: Model Training & 5-Fold Evaluation
+    # run five rounds of cross validation per model
     results_df, fitted_models = train_and_evaluate_models(X_train_trans, X_test_trans, y_train, y_test, feature_names)
     
     print("\n" + "="*75)
@@ -337,11 +304,11 @@ def main():
     print(results_df.to_string(index=False))
     print("="*75)
     
-    # Export metrics to CSV for Report Appendix
+    # save the scores as a CSV
     results_df.to_csv("model_evaluation_metrics.csv", index=False)
     print("\nSaved evaluation matrix to 'model_evaluation_metrics.csv'.")
 
-    # KDD Step 5: Interpretation & Visualizations
+    # draw the charts from this run
     plot_results(results_df, fitted_models, X_test_trans, y_test, feature_names)
     print("\n[SUCCESS] KDD Process Execution Completed Cleanly!")
 

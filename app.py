@@ -1,14 +1,6 @@
-"""
-Ames Housing Dataset - Real Estate Price Prediction (Full-Stack Web App)
-Course: COMP6140001 / Data Mining (BINUS University)
+"""compare home price estimates in Streamlit"""
 
-Knowledge Discovery in Databases (KDD) & Interactive Web Frontend:
-1. Data Selection & Ingestion
-2. Data Preprocessing (Outlier Removal, Neighborhood Imputation)
-3. Feature Engineering & Log Transformation
-4. 5-Model Regression Training (Linear, Ridge, Decision Tree, Random Forest, Gradient Boosting)
-5. Interactive Streamlit Interface (Live Valuation Predictor & Model Analytics)
-"""
+# course: COMP6140001 / Data Mining (BINUS University)
 
 import os
 import urllib.request
@@ -24,31 +16,30 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 
-# Regression Models
+# regression models
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 
-# Evaluation Metrics
+# evaluation metrics
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score, mean_absolute_percentage_error
 
-# Configuration
+# use the same split as the training script
 SEED = 42
 np.random.seed(SEED)
 
-# Page Setup
+# page settings
 st.set_page_config(
     page_title="Ames Housing Real Estate Predictor",
     page_icon="🏡",
     layout="wide"
 )
 
-# ==============================================================================
-# STEP 1: DATA SELECTION & INGESTION
-# ==============================================================================
+
+# step 1: load the sales data
 @st.cache_data
 def load_data(file_path="AmesHousing.csv"):
-    """Loads dataset from local file, downloads public mirror, or creates synthetic fallback."""
+    """check for a local file before downloading the dataset"""
     if os.path.exists(file_path):
         df = pd.read_csv(file_path)
     elif os.path.exists("train.csv"):
@@ -59,11 +50,12 @@ def load_data(file_path="AmesHousing.csv"):
             urllib.request.urlretrieve(url, "AmesHousing.csv")
             df = pd.read_csv("AmesHousing.csv")
         except Exception:
+            # use sample data if the download fails
             df = generate_synthetic_ames_data()
     return df
 
 def generate_synthetic_ames_data(n_samples=1000):
-    """Generates synthetic dataset structured identically to Ames Housing."""
+    """make sample sales for offline testing"""
     neighborhoods = ['NAmes', 'CollgCr', 'OldTown', 'Edwards', 'Somerst', 'NridgHt', 'StoneBr']
     data = {
         'Order': np.arange(1, n_samples + 1),
@@ -88,11 +80,10 @@ def generate_synthetic_ames_data(n_samples=1000):
     data['SalePrice'] = np.clip(base_price, 35000, 750000)
     return pd.DataFrame(data)
 
-# ==============================================================================
-# STEP 2 & 3: PREPROCESSING & TRANSFORMATION
-# ==============================================================================
+
+# step 2: clean the sales records
 def preprocess_data(df):
-    """Executes cleaning, outlier removal, and neighborhood-based imputation."""
+    """remove outliers and fill missing street frontage"""
     df = df.copy()
     df.columns = [c.replace(' ', '') for c in df.columns]
     target_col = 'SalePrice'
@@ -105,10 +96,12 @@ def preprocess_data(df):
         outlier_mask = (df['GrLivArea'] > 4000) & (df[target_col] < 300000)
         df = df[~outlier_mask].reset_index(drop=True)
 
+    # treat building codes and sale dates as categories
     for cat_num_col in ['MSSubClass', 'MoSold', 'YrSold']:
         if cat_num_col in df.columns:
             df[cat_num_col] = df[cat_num_col].astype(str)
 
+    # use the median for the same neighborhood
     if 'LotFrontage' in df.columns and 'Neighborhood' in df.columns:
         df['LotFrontage'] = df.groupby('Neighborhood')['LotFrontage'].transform(
             lambda x: x.fillna(x.median())
@@ -118,12 +111,11 @@ def preprocess_data(df):
     y = df[target_col]
     return X, y
 
-# ==============================================================================
-# STEP 4: MODEL TRAINING PIPELINE
-# ==============================================================================
+
+# keep the fitted models when a slider changes
 @st.cache_resource
 def train_pipeline():
-    """Trains 5 regression models and returns fitted pipelines & metric outputs."""
+    """train the models and keep their test results for the dashboard"""
     raw_df = load_data()
     X, y = preprocess_data(raw_df)
     
@@ -132,6 +124,7 @@ def train_pipeline():
     num_cols = X_train.select_dtypes(include=['int64', 'float64']).columns.tolist()
     cat_cols = X_train.select_dtypes(include=['object', 'category', 'string']).columns.tolist()
 
+    # step 3: scale numeric values and encode categories
     num_transformer = Pipeline([
         ('imputer', SimpleImputer(strategy='median')),
         ('scaler', StandardScaler())
@@ -153,6 +146,7 @@ def train_pipeline():
     encoded_cat_names = preprocessor.named_transformers_['cat']['encoder'].get_feature_names_out(cat_cols)
     feature_names = num_cols + list(encoded_cat_names)
 
+    # step 4: train on log prices
     y_train_log = np.log1p(y_train)
     y_test_actual = y_test.values
 
@@ -166,6 +160,7 @@ def train_pipeline():
 
     results = []
     fitted_models = {}
+    # use the same five folds for every model
     kf = KFold(n_splits=5, shuffle=True, random_state=SEED)
 
     for name, model in models.items():
@@ -175,6 +170,7 @@ def train_pipeline():
         model.fit(X_train_trans, y_train_log)
         fitted_models[name] = model
 
+        # convert estimates back to dollars for the test scores
         y_pred_log = model.predict(X_test_trans)
         y_pred = np.expm1(y_pred_log)
 
@@ -195,19 +191,17 @@ def train_pipeline():
     results_df = pd.DataFrame(results).sort_values(by='Test RMSE ($)').reset_index(drop=True)
     return results_df, fitted_models, preprocessor, X, X_test_trans, y_test_actual, feature_names
 
-# Initialize Pipeline
+# load the models and scores for both tabs
 results_df, fitted_models, preprocessor, X_template, X_test_trans, y_test_actual, feature_names = train_pipeline()
 
-# ==============================================================================
-# STEP 5: STREAMLIT WEB INTERFACE
-# ==============================================================================
+# step 5: show predictions and test results
 st.title("🏡 Ames Housing Real Estate Price Predictor")
 st.markdown("**Course:** COMP6140001 - Data Mining | **Institution:** BINUS University")
 st.divider()
 
 tab1, tab2 = st.tabs(["🎯 Interactive Valuation Predictor", "📊 Model Analytics & Evaluation Dashboard"])
 
-# TAB 1: VALUATION PREDICTOR
+# first tab: estimate one home's price
 with tab1:
     st.header("Property Valuation Simulator")
     st.write("Adjust property features to simulate market valuation predictions across trained regression models.")
@@ -230,10 +224,10 @@ with tab1:
     with col_output:
         st.subheader("Market Valuation Output")
         
-        # Build Single Sample Input DataFrame matching training schema
+        # start with the median or most common value for each field
         input_dict = {col: [X_template[col].median()] if X_template[col].dtype in ['int64', 'float64'] else [X_template[col].mode()[0]] for col in X_template.columns}
         
-        # Overlay User Inputs
+        # replace the seven values from the form
         input_dict['OverallQual'] = [overall_qual]
         input_dict['GrLivArea'] = [gr_liv_area]
         input_dict['TotalBsmtSF'] = [total_bsmt_sf]
@@ -245,7 +239,7 @@ with tab1:
         sample_df = pd.DataFrame(input_dict)
         sample_trans = preprocessor.transform(sample_df)
         
-        # Generate Predictions Across All 5 Models
+        # price the same home with all five models
         predictions = {}
         for model_name, model_obj in fitted_models.items():
             pred_log = model_obj.predict(sample_trans)
@@ -254,14 +248,14 @@ with tab1:
         best_model_name = results_df.iloc[0]['Model']
         best_price = predictions[best_model_name]
         
-        # Main Metric Card
+        # show the model with the lowest test RMSE first
         st.metric(
             label=f"Estimated Market Value ({best_model_name})",
             value=f"${best_price:,.2f}"
         )
         st.success(f"Top-performing model (**{best_model_name}**) achieves an $R^2$ score of **{results_df.iloc[0]['Test R²']}** on holdout test data.")
         
-        # 5-Model Valuation Breakdown Table
+        # list all five estimates for comparison
         st.subheader("5-Model Pricing Comparison")
         comp_df = pd.DataFrame([
             {"Model": name, "Predicted Price ($)": f"${price:,.2f}"}
@@ -269,7 +263,7 @@ with tab1:
         ])
         st.dataframe(comp_df, use_container_width=True, hide_index=True)
 
-# TAB 2: MODEL ANALYTICS & EVALUATION
+# second tab: compare model performance
 with tab2:
     st.header("KDD Model Performance & Interpretation")
     
@@ -317,7 +311,7 @@ with tab2:
             plt.tight_layout()
             st.pyplot(fig2)
             
-    # Residual Plot Section
+    # points above zero mean the estimate was too low
     st.divider()
     st.subheader(f"Residual Analysis ({best_model_name})")
     

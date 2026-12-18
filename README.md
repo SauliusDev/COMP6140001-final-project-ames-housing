@@ -1,3 +1,7 @@
+![Ames Housing dashboard showing the estimated sale price, historical sales, property controls and predictions from five models](web/dashboard.png)
+
+[Run the React dashboard locally](web/README.md)
+
 ---
 
 ## 📌 Executive Summary
