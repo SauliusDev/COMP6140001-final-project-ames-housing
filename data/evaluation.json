@@ -1,0 +1,32 @@
+{
+  "dataset_sha256": "490d17d6d673c693de750981f4cb5b44c7594854c6da45dc85628dc0cffbb1b2",
+  "script_sha256": "b2eb8e8c01bef409b34a2ce3174577a4644ce30f9b973625dfa6f00c320259bc",
+  "python": "3.14.6",
+  "packages": {
+    "numpy": "2.3.4",
+    "scipy": "1.17.1",
+    "pandas": "2.3.3",
+    "scikit-learn": "1.9.0",
+    "joblib": "1.5.3"
+  },
+  "seed": 42,
+  "features": [
+    "OverallQual",
+    "GrLivArea",
+    "TotalBsmtSF",
+    "YearBuilt",
+    "GarageArea",
+    "FullBath",
+    "Neighborhood"
+  ],
+  "development": 2344,
+  "training": 2342,
+  "test_rows": 586,
+  "winner": "Gradient Boosting Regressor",
+  "test": {
+    "RMSE ($)": 33123.26133504952,
+    "MAE ($)": 17889.448892159442,
+    "R\u00b2": 0.86315636015839,
+    "MAPE (%)": 9.894950749804837
+  }
+}

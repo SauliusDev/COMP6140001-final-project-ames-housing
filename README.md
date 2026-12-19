@@ -1,72 +1,52 @@
-![Ames Housing dashboard showing the estimated sale price, historical sales, property controls and predictions from five models](web/dashboard.png)
+![Ames Housing dashboard with the seven property inputs and five estimates](web/dashboard.png)
 
-[Run the React dashboard locally](web/README.md)
+# Ames Housing
 
----
+This project estimates historical sale prices in Ames, Iowa. The [dataset](https://www.kaggle.com/datasets/shashanknecrothapa/ames-housing-dataset) covers 2,930 sales from 2006 to 2010. Prices are in dollars at the time of sale. The model does not adjust for inflation.
 
-## 📌 Executive Summary
+## Run locally
 
-This repository presents an end-to-end Data Mining solution for real estate valuation using the **Ames Housing Dataset** (2,930 properties across 81 attributes). Structured strictly according to the **Knowledge Discovery in Databases (KDD)** framework, the project evaluates five distinct machine learning algorithms to predict residential sale prices, optimize pricing accuracy, and identify key structural drivers in real estate valuation.
+Download `AmesHousing.csv` from [Kaggle](https://www.kaggle.com/datasets/shashanknecrothapa/ames-housing-dataset) and place it in `data/`. Kaggle lists the license as **Unknown**. Check usage permissions before reuse or redistribution. The current source tree omits the raw records. The checksum in `data/evaluation.json` identifies the file used for these results. Line endings can change the checksum.
 
----
+Use Python 3.14 with uv. Run these commands from the repository root:
 
-## 🔬 KDD Methodology Breakdown
+```sh
+uv run --with-requirements requirements.txt python ames_price_prediction.py
+uv run --with-requirements requirements.txt streamlit run streamlit/app.py
+```
 
-The pipeline implements every phase of the 5-step KDD process:
+For the [React dashboard](web/README.md) use Node 22 and the instructions in `web/README.md`. Both apps load the same fitted pipelines from `.models/`. Train once after cloning and again when the training script, source data or Python environment changes. Only load trusted joblib files.
 
-1. **Data Selection & Ingestion:** Ingests 2,930 instances with 81 attributes, automatically handling local file checks (`AmesHousing.csv`), remote fallback mirrors, or synthetic fallback data.
-2. **Data Preprocessing:** 
-   - Removes severe non-representative outliers following Dean De Cock's domain recommendations ($GrLivArea > 4000 \text{ sq ft}$ with $SalePrice < \$300,000$).
-   - Imputes missing continuous attributes (e.g., `LotFrontage`) using neighborhood-specific median values rather than global means.
-3. **Data Transformation:** 
-   - Applies natural log transformation ($\log(1+y)$) to target `SalePrice` to correct right-skewness and stabilize residual variance.
-   - One-hot encodes categorical attributes (`OneHotEncoder`) and standardizes continuous numerical variables (`StandardScaler`) via an automated `ColumnTransformer`.
-4. **Data Mining & Model Training:** Evaluates 5 regression algorithms trained under 5-Fold Cross-Validation:
-   - Linear Regression (Baseline)
-   - Ridge Regression (L2 Regularized)
-   - Decision Tree Regressor
-   - Random Forest Regressor (Ensemble Bagging)
-   - Gradient Boosting Regressor (Ensemble Boosting)
-5. **Interpretation & Evaluation:** Inverts log-predictions back to USD ($\exp(x) - 1$) and evaluates real dollar metrics ($R^2$, RMSE, MAE, MAPE), generating high-resolution diagnostic plots for model auditing.
+## What the form measures
 
----
+The seven inputs came from the original Streamlit form: overall quality, above ground living area, basement area, year built, garage area, full bathrooms and neighborhood. The team chose the fields manually. This experiment does not establish that they are the best possible seven.
 
-## 🛠 Project Architecture: Dual-Script System
+The original form supplied default values for 72 other columns. We compared three ways to estimate the price of the same validation homes. Mean validation RMSE for Gradient Boosting was:
 
-This codebase is structured into two entry points to satisfy both backend report verification and live presentation demonstration requirements:
+| Training inputs | Inputs available for prediction | RMSE |
+| --- | --- | ---: |
+| 79 | All 79 recorded features with missing values imputed | $24,364 |
+| 7 | The seven form fields | $30,094 |
+| 79 | Seven form fields plus training medians and modes | $46,897 |
 
-| Script Name | Environment | Purpose & Use Case | Output Artifacts |
-| :--- | :--- | :--- | :--- |
-| **`ames_price_prediction.py`** | Standalone Terminal (CLI) | Headless machine learning pipeline for fast automated execution, CV score calculation, and static asset generation for report appendices. | `model_evaluation_metrics.csv`<br>`output_plots/*.png` |
-| **`app.py`** | Streamlit Web App (GUI) | Full-stack interactive web application built for live lecturer demonstrations and video walkthroughs. Allows real-time parameter tuning and multi-model comparison. | Interactive Browser UI (`localhost:8501`) |
+The app uses models trained on the seven fields a user supplies. The full record benchmark includes sale details that may be unavailable before a transaction. See [individual fold results](data/validation_folds.csv) for all five models and all three scenarios.
 
----
+## How we evaluated the models
 
-## 📊 Model Performance Evaluation Summary
+1. Reserve 586 sales for testing before any filtering. Use the remaining 2,344 for fivefold cross validation with seed 42.
+2. Inside each training fold, exclude homes above 4,000 square feet that sold for less than $300,000. Keep all validation and test sales. In the full benchmark, fill missing frontage from the training neighborhood median or the overall training median.
+3. Fit imputation, scaling and one hot encoding on each training fold. Fit the models on `log1p(SalePrice)` and convert estimates to dollars before scoring.
+4. Choose the seven input model with the lowest mean validation RMSE. Refit all five on 2,342 eligible development records for the comparison view. Evaluate only the selected model on the test set.
+5. Compare [validation scores](data/model_evaluation_metrics.csv) with the [final evaluation and run details](data/evaluation.json). Gradient Boosting won with a mean validation RMSE of $30,094. Across 586 test sales its MAE was $17,889 and RMSE was $33,123. Its R² was 0.8632 and MAPE was 9.89%.
 
-Below is the comparative evaluation matrix on holdout test data ($20\%$ split) across all five evaluated regression algorithms:
+The fifth validation fold had much larger errors for the linear models. RMSE gives large errors more weight. The earlier prototype used this dataset for model selection, so the revised test result is an internal estimate. Independent sales would provide a stronger check.
 
-| Model | Test $R^2$ Score | Test RMSE ($) | Test MAE ($) | Test MAPE (%) | CV RMSE (log) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Gradient Boosting Regressor** | **0.9481** | **$20,447.32** | **$13,360.60** | **7.33%** | **0.0744** |
-| **Ridge Regression** | 0.9590 | $18,187.72 | $12,569.25 | 7.16% | 0.0721 |
-| **Linear Regression** | 0.9572 | $18,565.30 | $12,934.68 | 7.46% | 0.0722 |
-| **Random Forest Regressor** | 0.9167 | $25,917.40 | $15,936.88 | 8.70% | 0.0836 |
-| **Decision Tree Regressor** | 0.8496 | $34,816.41 | $23,586.62 | 13.20% | 0.1150 |
+## Checks
 
----
+After training, run `uv run --with-requirements requirements.txt python -m unittest discover -s tests`.
 
-## 📁 Repository Structure
+## Presentation and credits
 
-```text
-.
-├── ames_price_prediction.py      # Standalone CLI execution script
-├── app.py                        # Full-stack interactive Streamlit web dashboard
-├── AmesHousing.csv               # Primary dataset (2,930 rows, 81 columns)
-├── requirements.txt              # Required Python library dependencies
-├── README.md                     # Repository documentation
-├── model_evaluation_metrics.csv  # Auto-generated benchmark metrics table
-└── output_plots/                 # High-resolution diagnostic visualizations
-    ├── model_performance_comparison.png
-    ├── residual_plot.png
-    └── feature_importance.png
+[Open the presentation](https://ames-housing-defense-2026.vercel.app/). Its public demo compares saved predictions. Run the app locally to try other inputs.
+
+Group 6 adapted the [original project](https://github.com/Steven-I/ames-housing-price-prediction). See [De Cock (2011)](https://doi.org/10.1080/10691898.2011.11889627) for the dataset and [scikit-learn](https://scikit-learn.org/stable/) for the regression estimators and preprocessing tools. AI assistance included code revisions, model runs, testing, UI development, slide drafting and language editing.

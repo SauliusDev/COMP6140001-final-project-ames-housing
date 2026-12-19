@@ -5,3 +5,5 @@ __pycache__/
 venv/
 .vscode/
 /_workspace/
+/.models/
+/data/AmesHousing.csv

@@ -218,7 +218,7 @@ function Controls({ house, setHouse, options }) {
           );
         })}
       </div>
-      <p className={muted}>Other features use the median or most common value in the dataset.</p>
+      <p className={muted}>All five models use only these seven inputs.</p>
     </Card>
   );
 }
@@ -235,7 +235,7 @@ function Estimate({ summary }) {
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-sm text-muted-foreground">Estimated sale price</p>
+            <p className="text-sm text-muted-foreground">Estimated historical sale price</p>
             <div className="my-1 flex items-center gap-3">
               <output
                 aria-busy={pending}
@@ -294,8 +294,8 @@ function Estimate({ summary }) {
               ))}
           </div>
           <p className={`mt-3 ${muted}`}>
-            {best} had the lowest test RMSE. Its average absolute error was{' '}
-            {money(summary.scores[0]['Test MAE ($)'])}.
+            {best} had the lowest validation RMSE. Its average absolute error on the test set was{' '}
+            {money(summary.test['MAE ($)'])}.
           </p>
         </Card>
       </div>
@@ -303,11 +303,11 @@ function Estimate({ summary }) {
   );
 }
 
-function Analysis({ summary: { scores, errors, importance } }) {
-  const [metric, choose] = useState('Test RMSE ($)');
-  const metrics = ['Test RMSE ($)', 'Test MAE ($)', 'Test R²', 'Test MAPE (%)', 'CV RMSE (log)'];
+function Analysis({ summary: { scores, errors, importance, test } }) {
+  const [metric, choose] = useState('RMSE ($)');
+  const metrics = ['RMSE ($)', 'MAE ($)', 'R²', 'MAPE (%)'];
   const rows = [...scores].sort(
-    (a, b) => (a[metric] - b[metric]) * (metric === 'Test R²' ? -1 : 1),
+    (a, b) => (a[metric] - b[metric]) * (metric === 'R²' ? -1 : 1),
   );
   return (
     <div className="grid gap-4">
@@ -323,10 +323,7 @@ function Analysis({ summary: { scores, errors, importance } }) {
           />
         </div>
         <p className={`mt-2 ${muted}`}>
-          {metric.startsWith('CV')
-            ? 'Five validation folds · Log prices'
-            : `${errors.length} test sales`}{' '}
-          · {metric === 'Test R²' ? 'Higher' : 'Lower'} is better
+          Average across five validation folds · {metric === 'R²' ? 'Higher' : 'Lower'} is better
         </p>
         {rows.map((row, i) => (
           <div
@@ -345,13 +342,17 @@ function Analysis({ summary: { scores, errors, importance } }) {
             <span className="text-right">
               {metric.includes('$')
                 ? money(row[metric])
-                : row[metric] + (metric.includes('%') ? '%' : '')}
+                : metric === 'R²' ? row[metric].toFixed(4) : `${row[metric].toFixed(2)}%`}
             </span>
           </div>
         ))}
       </Card>
       <Card className="p-5 sm:p-6">
-        <h2>Prediction errors</h2>
+        <h2>Test results · {short(scores[0].Model)}</h2>
+        <p className="mt-3 text-sm">
+          {errors.length} sales · RMSE {money(test['RMSE ($)'])} · MAE {money(test['MAE ($)'])}
+          {' '}· R² {test['R²'].toFixed(4)} · MAPE {test['MAPE (%)'].toFixed(2)}%
+        </p>
         <p className={`my-3 ${muted}`}>
           {scores[0].Model} · Each dot is a sale. Homes above zero sold for more than predicted.
         </p>
@@ -417,7 +418,7 @@ function App() {
         <>
           <p className={`mb-3 flex items-center gap-2 ${muted}`}>
             <Database size={14} />
-            Ames, Iowa · {data.sales.toLocaleString('en-US')} recorded sales · 2006–2010
+            Ames, Iowa · {data.sales.toLocaleString('en-US')} sales · 2006–2010 · No inflation adjustment
           </p>
           <div hidden={tab !== 'Estimate'}>
             <Estimate summary={data} />
